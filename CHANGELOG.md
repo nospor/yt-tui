@@ -1,4 +1,14 @@
 
+## [0.8.7] - 2026-12-01
+
+### Bug Fixes
+
+- *(ytcli)* Keep agile sprint saves off unrelated multi-value fields ([3606085](https://github.com/nospor/yt-tui/commit/36060855e27bff65577eec066f240352be920699))
+
+### Miscellaneous Tasks
+
+- Update CHANGELOG.md for v0.8.6 [skip ci] ([066c961](https://github.com/nospor/yt-tui/commit/066c96173f6bf2920ad9d001289eae4eeee82efd))
+
 ## [0.8.6] - 2026-11-19
 
 ### Bug Fixes
