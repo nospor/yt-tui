@@ -300,6 +300,35 @@ func TestResolveBoardsFieldFromIssue(t *testing.T) {
 	}
 }
 
+func TestResolveBoardsFieldIgnoresUnrelatedMultiEnums(t *testing.T) {
+	fields := []issueBundleField{
+		{Name: "Labels", IssueType: "MultiEnumIssueCustomField", BundleValues: []string{"Technical", "Publishing"}},
+		{Name: "Subsystems", IssueType: "MultiOwnedIssueCustomField", BundleValues: []string{"BRAD", "Auth-Login"}},
+		{Name: "Software change type", IssueType: "SingleEnumIssueCustomField", BundleValues: []string{"Software bugfix"}},
+	}
+	meta, err := (*Client)(nil).resolveBoardsFieldMetaFromFields(fields, []string{"Sprint 428"})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if meta != nil {
+		t.Fatalf("expected no boards field, got %+v", meta)
+	}
+}
+
+func TestResolveBoardsFieldPrefersSprintNameOverMultiEnum(t *testing.T) {
+	fields := []issueBundleField{
+		{Name: "Labels", IssueType: "MultiEnumIssueCustomField", BundleValues: []string{"Technical"}},
+		{Name: "Sprints", IssueType: "MultiVersionIssueCustomField", BundleValues: []string{"Sprint 428", "Sprint 429"}},
+	}
+	meta, err := (*Client)(nil).resolveBoardsFieldMetaFromFields(fields, []string{"Sprint 428"})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if meta == nil || meta.Name != "Sprints" {
+		t.Fatalf("expected Sprints field, got %+v", meta)
+	}
+}
+
 func TestUpdateIssueCustomFieldSetWrongConfigName(t *testing.T) {
 	issueResponse := `{
 		"project": {"id": "0-0", "shortName": "SRDS"},
@@ -558,6 +587,56 @@ func TestGetBoardsFieldInfoForIssueUsesAgileSprints(t *testing.T) {
 	}
 	if info.AgileID != "204-9" {
 		t.Errorf("expected agile id 204-9, got %q", info.AgileID)
+	}
+}
+
+func TestGetBoardsFieldInfoForIssueKeepsAgileWhenUnrelatedMultiEnumsExist(t *testing.T) {
+	agilesResponse := `[{
+		"id": "145-16",
+		"name": "Connected Sprint",
+		"projects": [{"id": "0-34", "shortName": "MTEL"}],
+		"sprints": [
+			{"id": "146-243", "name": "Sprint 428", "archived": false},
+			{"id": "146-244", "name": "Sprint 429", "archived": false}
+		],
+		"sprintsSettings": {"disableSprints": false}
+	}]`
+	issueFieldsResponse := `[
+		{"name": "State", "$type": "StateIssueCustomField", "projectCustomField": {"field": {"name": "State"}, "bundle": {"values": [{"name": "Open"}]}}},
+		{"name": "Labels", "$type": "MultiEnumIssueCustomField", "projectCustomField": {"field": {"name": "Labels"}, "bundle": {"values": [{"name": "Technical"}, {"name": "Publishing"}]}}},
+		{"name": "Subsystems", "$type": "MultiOwnedIssueCustomField", "projectCustomField": {"field": {"name": "Subsystems"}, "bundle": {"values": [{"name": "BRAD"}]}}}
+	]`
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case strings.Contains(r.URL.Path, "/issues/MTEL-1/customFields"):
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(issueFieldsResponse))
+		default:
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(agilesResponse))
+		}
+	}))
+	defer server.Close()
+
+	c := &Client{
+		baseURL:    server.URL,
+		token:      "test-token",
+		httpClient: server.Client(),
+	}
+
+	info, err := c.GetBoardsFieldInfoForIssue("MTEL-1", "0-34", "MTEL")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if info == nil || !info.UsesAgileSprints {
+		t.Fatalf("expected agile sprint mode, got %+v", info)
+	}
+	if info.AgileID != "145-16" {
+		t.Errorf("expected agile id 145-16, got %q", info.AgileID)
+	}
+	if info.FieldName == "Labels" || info.FieldName == "Subsystems" {
+		t.Errorf("unrelated field selected as boards field: %q", info.FieldName)
 	}
 }
 

@@ -2125,41 +2125,48 @@ func (c *Client) resolveBoardsFieldMetaFromFields(fields []issueBundleField, spr
 		}
 	}
 
-	bestScore := -1
+	bestScore := 0
 	var best *issueBundleField
 	for i := range fields {
 		f := &fields[i]
-		score := scoreBoardsFieldCandidate(f, hintSet)
-		if score > bestScore {
+		score, ok := scoreBoardsFieldCandidate(f, hintSet)
+		if !ok {
+			continue
+		}
+		if best == nil || score > bestScore {
 			bestScore = score
 			best = f
 		}
 	}
+	if best != nil {
+		return boardsFieldMeta(best), nil
+	}
 
-	if best == nil {
+	// No name or sprint-value match. Guess a single version field only when
+	// there are no sprint names to compare. Unrelated multi-value fields
+	// (Labels, Subsystems) must not be treated as the boards field.
+	if len(hintSet) > 0 {
 		return nil, nil
 	}
-	if bestScore <= 0 {
-		var versionCandidates []issueBundleField
-		for _, f := range fields {
-			if strings.Contains(f.IssueType, "Version") && !isExcludedBoardsFieldName(f.Name) {
-				versionCandidates = append(versionCandidates, f)
-			}
-		}
-		if len(versionCandidates) == 1 {
-			best = &versionCandidates[0]
-		} else if len(fields) == 1 {
-			best = &fields[0]
-		} else {
-			return nil, nil
+	var versionCandidates []issueBundleField
+	for i := range fields {
+		f := &fields[i]
+		if strings.Contains(f.IssueType, "Version") && !isExcludedBoardsFieldName(f.Name) {
+			versionCandidates = append(versionCandidates, *f)
 		}
 	}
+	if len(versionCandidates) == 1 {
+		return boardsFieldMeta(&versionCandidates[0]), nil
+	}
+	return nil, nil
+}
 
+func boardsFieldMeta(field *issueBundleField) *projectCustomFieldMeta {
 	return &projectCustomFieldMeta{
-		Name:              best.Name,
-		IssueFieldType:    best.IssueType,
-		BundleElementType: bundleElementTypeFromIssueField(best.IssueType),
-	}, nil
+		Name:              field.Name,
+		IssueFieldType:    field.IssueType,
+		BundleElementType: bundleElementTypeFromIssueField(field.IssueType),
+	}
 }
 
 // ResolveBoardsFieldFromIssue discovers the boards/sprints field using the issue custom fields API.
@@ -2171,10 +2178,28 @@ func (c *Client) ResolveBoardsFieldFromIssue(issueID string, sprintOptions []str
 	return c.resolveBoardsFieldMetaFromFields(fields, sprintOptions)
 }
 
-func scoreBoardsFieldCandidate(field *issueBundleField, hintSet map[string]struct{}) int {
+// scoreBoardsFieldCandidate scores a custom field as a boards/sprint field.
+// A field qualifies only when its name looks like a board or sprint field, or
+// its bundle values overlap known sprint names. Multi-value and version types
+// break ties; they do not qualify a field on their own.
+func scoreBoardsFieldCandidate(field *issueBundleField, hintSet map[string]struct{}) (int, bool) {
+	qualified := isBoardsLikeFieldName(field.Name)
 	score := 0
-	if isBoardsLikeFieldName(field.Name) {
+	if qualified {
 		score += 20
+	}
+	overlap := 0
+	for _, value := range field.BundleValues {
+		if _, ok := hintSet[value]; ok {
+			overlap++
+		}
+	}
+	if overlap > 0 {
+		qualified = true
+		score += 10 * overlap
+	}
+	if !qualified {
+		return 0, false
 	}
 	if strings.Contains(field.IssueType, "Version") {
 		score += 5
@@ -2182,12 +2207,7 @@ func scoreBoardsFieldCandidate(field *issueBundleField, hintSet map[string]struc
 	if strings.Contains(field.IssueType, "Multi") {
 		score += 3
 	}
-	for _, value := range field.BundleValues {
-		if _, ok := hintSet[value]; ok {
-			score += 10
-		}
-	}
-	return score
+	return score, true
 }
 
 // GetBoardsFieldInfoForIssue discovers boards field metadata for a specific issue.
